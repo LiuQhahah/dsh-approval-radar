@@ -153,7 +153,7 @@ check('effects registered', effects, [
   'approval-radar: styles',
   'approval-radar: jump shortcut',
 ])
-check('locale dictionaries', localeRegs.map(r => [r.locale, r.keys]), [['zh', 9], ['en', 9]])
+check('locale dictionaries', localeRegs.map(r => [r.locale, r.keys]), [['zh', 15], ['en', 15]])
 
 const registered = slots.filter(s => s.registered !== undefined)
 check('slot registrations', registered.map(s => ({
@@ -192,8 +192,27 @@ registered[0].component({
 })
 check('hostile kind is ignored', shortcuts[0].resolve().status, 'pass')
 
+// A finished turn must not become a shortcut target: the shortcut promises the
+// next Session *waiting for you*, and a finished one already answered itself.
+const finishedOnly = new Map([
+  ['s1', { running: true, pendingInteraction: { kind: 'approval', key: 'k1', sessionId: 's1' }, completionUnread: false }],
+  ['s2', { running: false, pendingInteraction: undefined, completionUnread: true }],
+  ['s3', { running: false, pendingInteraction: undefined, completionUnread: true }],
+])
+statuses.clear()
+for (const [k, v] of finishedOnly) statuses.set(k, v)
+registered[0].component({
+  useSessionStatus: selector => selector(statuses),
+  useSessions: selector => selector(list),
+  jumpTo: id => opened.push(id),
+  t: key => key,
+})
+// s1 holds the main view, so only the two finished Sessions are reachable.
+check('finished sessions are not shortcut targets', shortcuts[0].resolve().status, 'pass')
+
 check('style element installed', head.children.filter(el => el.id === 'dsh-approval-radar-style').length, 1)
 check('style carries the pill rule', /\.approval-radar-pill/.test(head.children[0].textContent), true)
+check('style carries the finished pill rule', /\.approval-radar-pill-done/.test(head.children[0].textContent), true)
 
 if (failures.length > 0) {
   console.error(`\n${failures.length} failure(s):\n${failures.join('\n')}`)

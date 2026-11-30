@@ -17,11 +17,17 @@ function check(label, actual, expected) {
 const dictionary = {
   pillOne: '1 session needs you',
   pillMany: '{n} sessions need you',
+  pillDoneOne: '1 session finished',
+  pillDoneMany: '{n} sessions finished',
+  pillBoth: '⚠{pending} · ✓{done}',
   pillTitle: 'Sessions waiting for you',
+  pillTitleDone: 'Sessions that finished while you were away',
   panelTitle: 'Waiting for you',
+  panelFinished: 'Finished',
   kindApproval: 'approval',
   kindPlanReview: 'plan review',
   kindQuestion: 'question',
+  kindDone: 'finished',
   noCwd: 'no workspace',
 }
 
@@ -113,15 +119,23 @@ const pillText = tree => textOf(findByClass(tree, 'approval-radar-pill')[0]).rep
 const findByClass = (node, cls, out = []) => {
   if (node === null || node === undefined || typeof node === 'string') return out
   if (Array.isArray(node)) { node.forEach(n => findByClass(n, cls, out)); return out }
-  if (node.props?.className === cls) out.push(node)
+  const className = node.props?.className
+  if (typeof className === 'string' && className.split(/\s+/).includes(cls)) out.push(node)
   node.children.forEach(n => findByClass(n, cls, out))
   return out
 }
 
 const status = (id, kind) => [id, {
-  running: true,
+  running: kind !== undefined,
   pendingInteraction: kind === undefined ? undefined : { kind, key: `k-${id}`, sessionId: id },
   completionUnread: false,
+}]
+
+// A Session that finished while this tab was watching: not running, unread.
+const finished = id => [id, {
+  running: false,
+  pendingInteraction: undefined,
+  completionUnread: true,
 }]
 
 // Case 1: the session on screen waits too; only the other one is advertised.
@@ -157,6 +171,36 @@ check('case4 rows ordered approval, plan review, question', rows.map(r => textOf
   'Idleplan review…/proj/c',
   'Add docsquestion…/proj/b',
 ])
+
+// Case 5: only finished Sessions — the pill says so without a ⚠.
+const case5 = new Map([finished('s2'), finished('s3')])
+const tree5 = render(case5, listNoMain)
+check('case5 pill copy', pillText(tree5), '2 sessions finished')
+check('case5 pill carries the finished modifier',
+  findByClass(tree5, 'approval-radar-pill')[0].props.className, 'approval-radar-pill approval-radar-pill-done')
+check('case5 dot carries the finished modifier',
+  findByClass(tree5, 'approval-radar-dot')[0].props.className, 'approval-radar-dot approval-radar-dot-done')
+
+// Case 6: one of each — both counts, pending first. `listNoMain` keeps s1 out
+// of the main view, so both are reachable and the mixed copy is exercised.
+const case6 = new Map([status('s1', 'approval'), finished('s2')])
+const tree6 = render(case6, listNoMain)
+check('case6 pill copy', pillText(tree6), '⚠1 · ✓1')
+check('case6 keeps the pending pill style',
+  findByClass(tree6, 'approval-radar-pill')[0].props.className, 'approval-radar-pill')
+
+// Case 7: the panel groups them, pending above finished.
+const tree7 = render(new Map([status('s1', 'approval'), status('s2', 'question'), finished('s3')]), listNoMain)
+const heads = findByClass(tree7, 'approval-radar-head').map(textOf)
+check('case7 group headings', heads, ['Waiting for you', 'Finished'])
+const rows7 = findByClass(tree7, 'approval-radar-item').map(r => textOf(r))
+check('case7 rows are grouped and ordered', rows7, [
+  'Fix login bugapproval…/proj/a',
+  'Add docsquestion…/proj/b',
+  'Idlefinished…/proj/c',
+])
+check('case7 finished row is marked', findByClass(tree7, 'approval-radar-item-done').length, 1)
+check('case7 finished kind is marked', findByClass(tree7, 'approval-radar-item-kind-done').length, 1)
 
 if (failures.length > 0) {
   console.error(`\n${failures.length} failure(s):\n${failures.join('\n')}`)

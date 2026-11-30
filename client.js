@@ -5,19 +5,24 @@
  * Session blocked on an approval is invisible unless you happen to be looking
  * at that tab. The Harness already projects the fact into the browser —
  * `@deepseek-ai/dsh-client-ui-session` publishes
- * `sessionStatus: Map<SessionId, { pendingInteraction }>`, and
- * `@deepseek-ai/dsh-client-ui-approval` fills it with `kind: 'approval'` for
- * every pending `approval/request` waterfall — but nothing outside the sidebar
- * row consumes it, so you still have to hunt for it.
+ * `sessionStatus: Map<SessionId, { running, pendingInteraction, completionUnread }>`,
+ * `@deepseek-ai/dsh-client-ui-approval` fills `pendingInteraction` with
+ * `kind: 'approval'` for every pending `approval/request` waterfall, and
+ * `completionUnread` is raised when a Session stops running — but nothing
+ * outside the sidebar row consumes either one, so you still have to hunt.
  *
  * This module consumes that projection in three places:
  *
  * 1. A floating pill in the frame's `shell.overlay` seat lists every Session
- *    waiting for you. One click calls `uiWorkspace.openSession(sessionId)`,
- *    then focuses the approval card that lands in the composer, so Enter and
- *    Escape act on it immediately.
- * 2. A `⚠N` prefix on `document.title`, so the browser's own tab strip tells
- *    you that something needs you before you even look at the page.
+ *    waiting for you, plus every Session that finished while you were
+ *    elsewhere. The two counts are kept apart on purpose: a pending approval
+ *    blocks the agent until you answer, while a finished turn blocks nothing.
+ *    One click calls `uiWorkspace.openSession(sessionId)`, then focuses the
+ *    approval card that lands in the composer, so Enter and Escape act on it
+ *    immediately.
+ * 2. A `⚠N` (or, with nothing pending, `✓N`) prefix on `document.title`, so the
+ *    browser's own tab strip tells you that something needs you before you even
+ *    look at the page.
  * 3. A keyboard shortcut that jumps straight to the first waiting Session from
  *    anywhere in the app.
  *
@@ -37,25 +42,37 @@ window.__ModuleLoader__.load({
     const SHORTCUT_ID = 'approvalRadar.next'
 
     /**
-     * Pending kinds this plugin surfaces. A `Map` rather than an object literal
-     * so a hostile or unexpected `kind` string can never resolve through
-     * `Object.prototype` (`'toString' in {}` is `true`), and so the list order
-     * and the copy key live in one place instead of three parallel switches.
+     * Row kinds this plugin surfaces, in the order the panel lists them. A
+     * `Map` rather than an object literal so a hostile or unexpected `kind`
+     * string can never resolve through `Object.prototype` (`'toString' in {}`
+     * is `true`), and so the list order and the copy key live in one place
+     * instead of three parallel switches.
+     *
+     * `done` is not a `pendingInteraction` kind — it is synthesised from
+     * `completionUnread` — but it renders as a row, so it lives here to keep
+     * the ordering and the copy lookup uniform.
      */
     const KINDS = new Map([
       ['approval', { order: 0, labelKey: 'kindApproval' }],
       ['plan-review', { order: 1, labelKey: 'kindPlanReview' }],
       ['question', { order: 2, labelKey: 'kindQuestion' }],
+      ['done', { order: 3, labelKey: 'kindDone' }],
     ])
 
     const en = {
       pillOne: '1 session needs you',
       pillMany: '{n} sessions need you',
+      pillDoneOne: '1 session finished',
+      pillDoneMany: '{n} sessions finished',
+      pillBoth: '⚠{pending} · ✓{done}',
       pillTitle: 'Sessions waiting for you — click to list them',
+      pillTitleDone: 'Sessions that finished while you were away — click to list them',
       panelTitle: 'Waiting for you',
+      panelFinished: 'Finished',
       kindApproval: 'approval',
       kindPlanReview: 'plan review',
       kindQuestion: 'question',
+      kindDone: 'finished',
       shortcutNext: 'Jump to the next session waiting for you',
       noCwd: 'no workspace',
     }
@@ -63,11 +80,17 @@ window.__ModuleLoader__.load({
     const zh = {
       pillOne: '1 个会话在等你',
       pillMany: '{n} 个会话在等你',
+      pillDoneOne: '1 个会话已完成',
+      pillDoneMany: '{n} 个会话已完成',
+      pillBoth: '⚠{pending} · ✓{done}',
       pillTitle: '有会话在等你 —— 点击列出',
+      pillTitleDone: '你不在时完成的会话 —— 点击列出',
       panelTitle: '等待你处理',
+      panelFinished: '已完成',
       kindApproval: '待审批',
       kindPlanReview: '待确认计划',
       kindQuestion: '待回答',
+      kindDone: '已完成',
       shortcutNext: '跳到下一个等待你处理的会话',
       noCwd: '无工作区',
     }
@@ -140,6 +163,22 @@ window.__ModuleLoader__.load({
 }
 @media (prefers-reduced-motion: reduce) {
   .approval-radar-dot { animation: none; }
+}
+/* A finished turn is news, not a summons: same shape, calmer colour, and no
+   pulse — the pulse is reserved for "something is blocked on you". */
+.approval-radar-pill-done {
+  border-color: var(--dsw-alias-state-success-primary, #1f9d55);
+}
+.approval-radar-pill-done:hover {
+  background: var(--dsw-alias-state-success-tertiary, #eaf7ef);
+}
+.approval-radar-pill-done:focus-visible {
+  outline-color: var(--dsw-alias-state-success-primary, #1f9d55);
+}
+.approval-radar-dot-done {
+  background: var(--dsw-alias-state-success-primary, #1f9d55);
+  box-shadow: 0 0 0 3px var(--dsw-alias-state-success-secondary, rgba(31, 157, 85, 0.28));
+  animation: none;
 }
 .approval-radar-chev {
   flex: none;
@@ -216,6 +255,14 @@ window.__ModuleLoader__.load({
   color: var(--dsw-alias-state-warn-label, var(--dsw-alias-state-warn-primary, #a06f00));
   font-weight: 500;
 }
+/* Finished rows carry no call to action, so they sit a step back from the
+   actionable ones without being hidden. */
+.approval-radar-item-done .approval-radar-item-title {
+  font-weight: 400;
+}
+.approval-radar-item-kind-done {
+  color: var(--dsw-alias-state-success-primary, #1f9d55);
+}
 .approval-radar-item-cwd {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -258,7 +305,7 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Keep a `⚠N` prefix on `document.title` without fighting
+     * Keep a `⚠N` / `✓N` prefix on `document.title` without fighting
      * `dsh-client-ui-layout`'s `DocumentTitle`, which rewrites the whole title
      * whenever the focused Session's name changes.
      *
@@ -270,24 +317,38 @@ window.__ModuleLoader__.load({
      * `<head>`, so unrelated sibling churn (style, meta, preload) cannot wake
      * this up; a second observer on `<head>`'s child list only re-attaches when
      * the title element is replaced outright.
-     * @param count - number of pending interactions to advertise.
+     *
+     * Pending outranks finished in the tab strip: a blocked agent needs an
+     * answer, a finished turn does not. Both are still shown when both exist,
+     * because hiding the finished count would make the number disagree with
+     * the pill.
+     * @param pending - number of Sessions with a pending interaction.
+     * @param done - number of Sessions that finished while you were elsewhere.
      */
-    function useTitleBadge(count) {
-      const countRef = React.useRef(count)
-      countRef.current = count
+    function useTitleBadge(pending, done) {
+      const countRef = React.useRef({ pending, done })
+      countRef.current = { pending, done }
       const applyRef = React.useRef(null)
       React.useEffect(() => {
-        const strip = /^⚠\d+\s+/
+        const strip = /^(?:⚠\d+|✓\d+)(?:\s+(?:⚠\d+|✓\d+))?\s+/
         let lastWritten = null
         let titleEl = null
         let titleObserver = null
+
+        /** `⚠2 ✓1 `, `⚠2 `, `✓1 `, or `''` when there is nothing to say. */
+        const prefix = () => {
+          const { pending: p, done: d } = countRef.current
+          const parts = []
+          if (p > 0) parts.push(`⚠${p}`)
+          if (d > 0) parts.push(`✓${d}`)
+          return parts.length === 0 ? '' : `${parts.join(' ')} `
+        }
 
         const apply = () => {
           if (titleEl === null) return
           const current = titleEl.textContent ?? ''
           const base = current.replace(strip, '')
-          const n = countRef.current
-          const next = n > 0 ? `⚠${n} ${base}` : base
+          const next = `${prefix()}${base}`
           if (next === current) return
           lastWritten = next
           titleEl.textContent = next
@@ -327,7 +388,7 @@ window.__ModuleLoader__.load({
       }, [])
       React.useEffect(() => {
         applyRef.current?.()
-      }, [count])
+      }, [pending, done])
     }
 
     /** Shorten a workspace path to its last two segments. */
@@ -352,20 +413,36 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Every Session with a live pending interaction, sorted by kind then title.
+     * Every Session worth surfacing, sorted by kind then title.
      *
-     * `sessionStatus` is this page's own projection of the forwarded
-     * `approval/request` / `user-questions/request` waterfalls, so it names
-     * Sessions the user can actually act on from here.
+     * Two sources, deliberately kept distinguishable by `kind`:
+     *
+     * - `pendingInteraction` is this page's own projection of the forwarded
+     *   `approval/request` / `user-questions/request` waterfalls, so it names
+     *   Sessions the user can act on from here.
+     * - `completionUnread` is raised by `UiSession.observeRunning` when a
+     *   Session stops running while this tab is watching and is not the main
+     *   view. It is cleared when the Session runs again, or when it becomes the
+     *   main view. Synthesised here as `kind: 'done'`.
+     *
+     * The two are mutually exclusive by construction: a Session blocked on an
+     * approval is still inside its turn, so `running` stays true and
+     * `completionUnread` is never set.
      * @param statuses - `sessionStatus` snapshot.
      * @param list - `sessions.list` snapshot.
-     * @returns one row per waiting Session.
+     * @returns one row per waiting or finished Session.
      */
     function collectWaiting(statuses, list) {
       if (statuses === undefined) return []
       const rows = []
       for (const [sessionId, status] of statuses) {
-        const kind = status === undefined ? undefined : status.pendingInteraction?.kind
+        if (status === undefined) continue
+        const pending = status.pendingInteraction?.kind
+        // A pending interaction always wins: it is the actionable state, and
+        // the two cannot both be set, so this is belt-and-braces only.
+        const kind = pending !== undefined && KINDS.has(pending)
+          ? pending
+          : status.completionUnread === true ? 'done' : undefined
         const meta = kind === undefined ? undefined : KINDS.get(kind)
         if (meta === undefined) continue
         const summary = list === undefined ? undefined : list.byId[sessionId]
@@ -466,10 +543,18 @@ window.__ModuleLoader__.load({
         ? waiting
         : waiting.filter(row => row.sessionId !== currentId)
 
-      // Hand the shortcut resolver the rows this render just computed.
-      waitingSnapshot = { rows: reachable, currentId }
+      // Pending and finished are counted apart: the pill says how many
+      // decisions are blocking the agent, not how many turns happened.
+      const pendingRows = reachable.filter(row => row.kind !== 'done')
+      const doneRows = reachable.filter(row => row.kind === 'done')
 
-      useTitleBadge(reachable.length)
+      // Hand the shortcut resolver the actionable rows this render computed.
+      // Finished Sessions are deliberately excluded: the shortcut promises the
+      // *next Session waiting for you*, and jumping to one that already
+      // answered itself would not keep that promise.
+      waitingSnapshot = { rows: pendingRows, currentId }
+
+      useTitleBadge(pendingRows.length, doneRows.length)
 
       React.useEffect(() => {
         if (reachable.length === 0 && expanded) setExpanded(false)
@@ -498,20 +583,60 @@ window.__ModuleLoader__.load({
 
       if (reachable.length === 0) return null
 
-      const label = reachable.length === 1
-        ? text('pillOne')
-        : text('pillMany', { n: reachable.length })
+      /**
+       * `⚠2 · ✓1` when both exist, and the plain sentence when only one does.
+       * The dot follows the more urgent of the two so the pill's colour keeps
+       * meaning "there is a decision to make".
+       */
+      const label = pendingRows.length > 0 && doneRows.length > 0
+        ? text('pillBoth', { pending: pendingRows.length, done: doneRows.length })
+        : pendingRows.length > 0
+          ? (pendingRows.length === 1 ? text('pillOne') : text('pillMany', { n: pendingRows.length }))
+          : (doneRows.length === 1 ? text('pillDoneOne') : text('pillDoneMany', { n: doneRows.length }))
+
+      const pillTitle = pendingRows.length > 0 ? text('pillTitle') : text('pillTitleDone')
+
+      /** One list row. Finished rows are visually quieter than actionable ones. */
+      const renderRow = row => h('li', { key: row.sessionId },
+        h('button', {
+          type: 'button',
+          className: row.kind === 'done' ? 'approval-radar-item approval-radar-item-done' : 'approval-radar-item',
+          title: row.cwd === undefined ? row.title : `${row.title} — ${row.cwd}`,
+          onClick: () => {
+            setExpanded(false)
+            jumpTo(row.sessionId)
+          },
+        },
+          h('span', { className: 'approval-radar-item-title' }, row.title),
+          h('span', { className: 'approval-radar-item-meta' },
+            h('span', {
+              className: row.kind === 'done'
+                ? 'approval-radar-item-kind approval-radar-item-kind-done'
+                : 'approval-radar-item-kind',
+            }, text(KINDS.get(row.kind)?.labelKey ?? row.kind)),
+            h('span', { className: 'approval-radar-item-cwd' },
+              row.cwd === undefined || row.cwd === '' ? text('noCwd') : shortCwd(row.cwd)),
+          ),
+        ),
+      )
 
       return h('div', { className: 'approval-radar', ref: rootRef },
         h('button', {
           type: 'button',
           key: 'pill',
-          className: 'approval-radar-pill',
-          title: text('pillTitle'),
+          className: pendingRows.length > 0
+            ? 'approval-radar-pill'
+            : 'approval-radar-pill approval-radar-pill-done',
+          title: pillTitle,
           'aria-expanded': expanded,
           onClick: () => { setExpanded(value => !value) },
         },
-          h('span', { className: 'approval-radar-dot', 'aria-hidden': 'true' }),
+          h('span', {
+            className: pendingRows.length > 0
+              ? 'approval-radar-dot'
+              : 'approval-radar-dot approval-radar-dot-done',
+            'aria-hidden': 'true',
+          }),
           h('span', null, label),
           h('span', { className: 'approval-radar-chev', 'aria-hidden': 'true' }, expanded ? '▲' : '▼'),
         ),
@@ -520,30 +645,20 @@ window.__ModuleLoader__.load({
             key: 'panel',
             className: 'approval-radar-panel',
             role: 'dialog',
-            'aria-label': text('panelTitle'),
+            'aria-label': pendingRows.length > 0 ? text('panelTitle') : text('panelFinished'),
           },
-            h('div', { className: 'approval-radar-head' }, text('panelTitle')),
-            h('ul', { className: 'approval-radar-list' },
-              reachable.map(row => h('li', { key: row.sessionId },
-                h('button', {
-                  type: 'button',
-                  className: 'approval-radar-item',
-                  title: row.cwd === undefined ? row.title : `${row.title} — ${row.cwd}`,
-                  onClick: () => {
-                    setExpanded(false)
-                    jumpTo(row.sessionId)
-                  },
-                },
-                  h('span', { className: 'approval-radar-item-title' }, row.title),
-                  h('span', { className: 'approval-radar-item-meta' },
-                    h('span', { className: 'approval-radar-item-kind' },
-                      text(KINDS.get(row.kind)?.labelKey ?? row.kind)),
-                    h('span', { className: 'approval-radar-item-cwd' },
-                      row.cwd === undefined || row.cwd === '' ? text('noCwd') : shortCwd(row.cwd)),
-                  ),
-                ),
-              )),
-            ),
+            pendingRows.length === 0
+              ? null
+              : h('div', null,
+                h('div', { className: 'approval-radar-head' }, text('panelTitle')),
+                h('ul', { className: 'approval-radar-list' }, pendingRows.map(renderRow)),
+              ),
+            doneRows.length === 0
+              ? null
+              : h('div', null,
+                h('div', { className: 'approval-radar-head' }, text('panelFinished')),
+                h('ul', { className: 'approval-radar-list' }, doneRows.map(renderRow)),
+              ),
           )
           : null,
       )

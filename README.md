@@ -1,6 +1,6 @@
 # dsh-approval-radar
 
-一键抵达「正在等你审批」的 DeepSeek Harness 会话。
+一键抵达「正在等你审批」或「刚跑完」的 DeepSeek Harness 会话。
 
 > 页面内的待办雷达：不依赖系统通知权限，窗口有焦点时照样工作，落地即把键盘焦点放到审批卡片上 —— Enter 通过，Esc 拒绝。
 
@@ -8,17 +8,29 @@
 
 同时开着好几个 session（好几个浏览器 tab）时，某个 session 需要访问 project 外的路径、或者要你确认计划、或者要你回答问题 —— 它只会在**它自己那个 tab** 里弹审批卡片。你得挨个 tab 点过去看，才知道谁在等你。
 
-DeepSeek Harness 其实已经把这件事投影到了浏览器：`@deepseek-ai/dsh-client-ui-session` 发布的 `sessionStatus` 里每个 session 都带 `pendingInteraction`。只是除了侧栏那个小黄点，没有任何地方消费它。这个插件就消费它。
+还有第二种情况：某个 session 跑完了，侧栏给它标了个绿点，可你正在别的 tab 里干活，看不见。
+
+DeepSeek Harness 其实已经把两件事都投影到了浏览器：`@deepseek-ai/dsh-client-ui-session` 发布的 `sessionStatus` 里，每个 session 都带 `pendingInteraction`（谁在等你）和 `completionUnread`（谁在你不在时跑完了）。只是除了侧栏那个小圆点，没有任何地方消费它们。这个插件就消费它们。
 
 和系统通知类插件的区别：本插件全程在页面里，不需要通知权限，也不依赖窗口是否在后台 —— 你正盯着这个窗口、只是在别的 tab 里时，它照样把待办摆在你眼前。系统通知在窗口处于前台时通常不会弹出，而「切 tab 找人」恰好就发生在这时候。
 
 ## 装上之后你会得到
 
-1. **右侧浮标**：只要有会话在等你，窗口右侧中部就出现一颗胶囊形徽标 —— `1 个会话在等你` / `3 个会话在等你`。点一下展开列表，每条显示会话标题、等待类型（待审批 / 待确认计划 / 待回答）、工作目录。**点任意一条，直接跳进那个会话**，并且把键盘焦点落到审批卡片上 —— 落地后直接按 Enter 通过、Esc 拒绝，不用再点一下卡片。
-2. **浏览器 tab 标题带 `⚠N`**：`⚠2 修复登录 bug — DeepSeek Harness`。切 tab 之前就知道哪个 tab 要你处理。
-3. **快捷键**：`⌘⇧J`（Windows 是 `Ctrl+Shift+J`）跳到下一个等你处理的会话（跳过你正在看的那个）。可在 设置 → 快捷键 里改。Linux 浏览器上没有默认值（原因见下文「换快捷键」），浮标本身仍然可用。
+1. **右侧浮标**：只要有会话在等你、或刚跑完，窗口右侧中部就出现一颗胶囊形徽标。点一下展开列表，每条显示会话标题、类型、工作目录。**点任意一条，直接跳进那个会话**；如果它是待审批，键盘焦点会落到审批卡片上 —— 落地后直接按 Enter 通过、Esc 拒绝，不用再点一下卡片。
+2. **浏览器 tab 标题带 `⚠N` / `✓N`**：`⚠2 修复登录 bug — DeepSeek Harness`。切 tab 之前就知道哪个 tab 要你处理。
+3. **快捷键**：`⌘⇧J`（Windows 是 `Ctrl+Shift+J`）跳到下一个**等你处理**的会话（跳过你正在看的那个）。可在 设置 → 快捷键 里改。Linux 浏览器上没有默认值（原因见下文「换快捷键」），浮标本身仍然可用。
 
-浮标和 tab 标题的 `⚠N` 用**同一个计数**：都只算「当前 tab 没在看的」会话。你正在看的那个会话，审批卡片本来就在眼前，不必再提示；两处口径一致，才不会出现标题写着 `⚠1` 而浮标不显示的情况。
+### 两个计数是分开的
+
+| 状态 | 胶囊 | tab 标题 | 面板分组 |
+| --- | --- | --- | --- |
+| 只有待办 | `1 个会话在等你`（琥珀色，脉动圆点） | `⚠1 …` | 等待你处理 |
+| 只有刚跑完 | `2 个会话已完成`（绿色，静止圆点） | `✓2 …` | 已完成 |
+| 两者都有 | `⚠1 · ✓2` | `⚠1 ✓2 …` | 两组都在，待办在上 |
+
+**为什么不合成一个数**：待审批会把 agent 卡住，直到你回答；跑完了什么都不卡。合成一个数会让你分不清「现在必须去」和「回头看看」。面板里两组用不同颜色的圆点区分，快捷键只跳待办那一组。
+
+浮标和 tab 标题的计数口径一致：都只算「当前 tab 没在看的」会话。你正在看的那个会话，卡片本来就在眼前，不必再提示；两处口径一致，才不会出现标题写着 `⚠1` 而浮标不显示的情况。
 
 ## 安装
 
@@ -74,7 +86,8 @@ dsh plugin --profile web remove dsh-approval-radar
 - 只读 `sessionStatus`，不改任何审批状态；审批的裁决仍然只能通过该会话的审批卡片（`PendingApproval.answer()`）完成 —— 插件只负责把你送过去。
 - 宿主半侧（`index.js`）是空的：所有数据都已在浏览器里，不需要 Host 路由，不需要额外 IPC。
 - 徽标挂在 `shell.overlay`（frame 级浮层，本身 click-through，条目各自 opt-in 指针事件），不与侧栏 / 右栏 / 底部栏抢座位。
-- `document.title` 的处理：`dsh-client-ui-layout` 的 `DocumentTitle` 会在会话切换时重写整个标题，所以本插件把 `⚠N ` 前缀贴回剥离后的基名上。观察范围只限 `<title>` 元素本身（另有一个 `<head>` childList observer 负责在标题元素被整个替换时重挂），不监听 `<head>` 的子树内容 —— 否则样式表、`<meta>`、preload 的任何变动都会白跑一遍。自己写的那次按值识别，不触发回环。
+- 「跑完了」不是审批的一种：它是 `completionUnread`，由 `UiSession.observeRunning` 在会话从 running 变为不 running 时置位，会话重新开始运行、或成为主视图时清除。两者天然互斥 —— 卡在审批上的会话仍在回合内，`running` 依然是 `true`，所以永远不会同时出现。
+- `document.title` 的处理：`dsh-client-ui-layout` 的 `DocumentTitle` 会在会话切换时重写整个标题，所以本插件把 `⚠N ✓M ` 前缀贴回剥离后的基名上。观察范围只限 `<title>` 元素本身（另有一个 `<head>` childList observer 负责在标题元素被整个替换时重挂），不监听 `<head>` 的子树内容 —— 否则样式表、`<meta>`、preload 的任何变动都会白跑一遍。自己写的那次按值识别，不触发回环。
 - 纯 JS、免构建：`client.js` 直接是浏览器侧 bundle（`window.__ModuleLoader__.load`），改完文件刷新页面即生效。
 - 快捷键是浮标的附加层，不是独立能力：`resolve()` 读的是浮标组件渲染时发布的行集合（`waitingSnapshot`），首帧之前为 `null`，此时快捷键直接放行。正常组合下浮标必然挂载，所以实际感知不到；但如果你把 `shell.overlay` 座位拿掉，快捷键会静默失效而不是另找数据源。
 
@@ -86,23 +99,33 @@ npm test
 
 两个测试都在 Node 里跑，不需要 dsh 安装，也不需要浏览器。`test/` 会随 npm 包一起发布，所以从 npm 装下来的副本里跑 `npm test` 同样能过（不需要 `npm install` 装任何依赖）：
 
-- `test/registrations.mjs` — 用 `node:vm` 加载 `client.js`，断言模块 id、导出、注入的服务、注册的三条 effect、双语字典、`shell.overlay` 座位、快捷键的五个 profile 与绑定、`resolve()` 的跳转目标，以及原型链污染（`kind: 'toString'`）被忽略。
-- `test/render.mjs` — 用线性 hook 顺序的 React 桩渲染组件，断言胶囊文案、无待办时不渲染、行数、排序（approval → plan-review → question）与每行内容。
+- `test/registrations.mjs` — 用 `node:vm` 加载 `client.js`，断言模块 id、导出、注入的服务、注册的三条 effect、双语字典、`shell.overlay` 座位、快捷键的五个 profile 与绑定、`resolve()` 的跳转目标（并确认已完成的会话不是跳转目标），以及原型链污染（`kind: 'toString'`）被忽略。
+- `test/render.mjs` — 用线性 hook 顺序的 React 桩渲染组件，断言胶囊文案的三种形态（只待办 / 只完成 / 两者都有）、无内容时不渲染、面板分组与行序（待办 approval → plan-review → question，完成组在其下）与每行内容。
 
 ## 已验证
 
-在真实 `dsh web` 实例（`http://127.0.0.1:3080`）上用 headless Chrome + CDP 走过一遍：
+在真实 `dsh web` 实例上用 headless Chrome + CDP 走过一遍（1440×900 视口）。三种状态都是**真跑出来的**，不是构造的 DOM：
 
-- 插件进入浏览器启动图（`/plugins/??…dsh-approval-radar/client.js…&rev=…` 200），样式表注入成功；
-- 真实待办存在时 `document.title` 带 `⚠N` 前缀，浮标渲染在右侧中部（`x≈1243, y≈434`，1440×900 视口），文案 `1 session needs you`；
-- 点开面板列出真实条目（标题 / 类型 / 工作目录），点条目后会话切换、`document.activeElement` 落在审批卡片的 `[data-approval-scroll]` 上（`insideCard: true`）——落地后 Enter/Esc 直接可用；
-- `⌘⇧J` 在真实页面里触发并跳到了下一个待办会话；设置 → 键盘快捷键 里能搜到「Jump to the next session waiting for you ⇧⌘J」；
-- 无待办时浮标不渲染、标题不带前缀。
+| 状态 | 触发方式 | 实测结果 |
+| --- | --- | --- |
+| 只有待办 | 一个会话要写工作区外的路径 | 标题 `⚠1 …`，胶囊 `1 session needs you`，`approval-radar-pill` + 琥珀色脉动圆点 |
+| 只有完成 | 在 A 会话里看，B 会话跑完一轮 | 标题 `✓1 Radar-one exact reply — …`，胶囊 `1 session finished`，类名带 `approval-radar-pill-done` / `approval-radar-dot-done`，绿色静止圆点 |
+| 两者都有 | 一个卡在审批，另一个同时跑完 | 标题 `⚠1 ✓1 …`，胶囊 `⚠1 · ✓1`，面板两组 `Waiting for you` / `Finished`，待办在上 |
+
+其它实测点：
+
+- 插件进入浏览器启动图（`/plugins/??…dsh-approval-radar/client.js…&rev=…` 200），样式表注入成功，`donePillRule: true`；
+- 面板几何：胶囊 `{x:1259, y:363, w:167, h:32}`，面板 `{x:1032, y:262, w:394, h:93}` 向上展开 —— 展开时胶囊不动，面板不压输入框（输入框 `y:637`）；
+- `⌘⇧J` 在「一个待办 + 一个完成」时跳到了**待办**那个会话，`document.activeElement` 落在审批卡片内部（`focusInsideCard: true`），已完成的那个没有被跳；
+- 全程 `exceptions: []`、`consoleErrors: []`。
+
+「只有完成」那条要注意触发条件：**必须在同一个标签页里看着 A、让 B 跑完**。跑完的那一刻这个标签页才算「见过」B 结束 —— 如果 B 跑完时你正看着 B，宿主不会给它标绿，雷达也不会（这正是宿主对「已读」的定义，见下方已知边界）。
 
 ## 已知边界
 
 - `sessionStatus` 是**本页自己**从 waterfall 收到的请求投影出来的，所以徽标反映的是这个 tab 已经收到的审批请求。计数是「本 tab 没在看的那些」—— 两个 tab 各自显示的会话不同，数字就**可以不同**，而且这是对的：那个数字就是本 tab 真正能一键跳过去的会话数。
 - 如果某个会话的审批请求是在这个 tab 还没连接时发出的，这个 tab 的 `sessionStatus` 里就没有它 —— 需要刷新。这是 `ui-session` 的既定行为，不是本插件能改的。
+- 「已完成」同理，而且更严格：`completionUnread` 只在**本 tab 亲眼看到**会话从运行中停下来时才置位。会话在你打开这个 tab 之前就已经跑完了，这个 tab 不会给它标绿 —— 需要刷新页面才会补上侧栏那份状态，而本插件读的正是侧栏同源的 `sessionStatus`。这是宿主的语义，不是本插件能改的。
 - 自动聚焦是尽力而为：卡片在跳转后一两帧才挂载，插件用 `requestAnimationFrame` 轮询到 1500ms 为止；如果那之前用户已经在某个输入框里打字，就不抢焦点。
 
 ## License
