@@ -39,7 +39,7 @@
     "test/*.mjs"
   ],
   "scripts": {
-    "test": "node test/registrations.mjs && node test/render.mjs"
+    "test": "node test/registrations.mjs && node test/render.mjs && node test/engines.mjs"
   },
   "engines": {
     "node": ">=20",
