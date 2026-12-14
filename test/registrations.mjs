@@ -70,6 +70,8 @@ function makeRequire(name) {
     useState: initial => [initial, () => {}],
     useMemo: fn => fn(),
     useEffect: () => {},
+    useCallback: fn => fn,
+    useSyncExternalStore: (subscribe, getSnapshot) => getSnapshot(),
   }
 }
 
@@ -86,6 +88,9 @@ const statuses = new Map([
   ['s2', { running: true, pendingInteraction: { kind: 'question', key: 'k2', sessionId: 's2' }, completionUnread: false }],
   ['s3', { running: true, pendingInteraction: undefined, completionUnread: false }],
 ])
+/** The `{ getSnapshot, subscribe }` shape both DSH versions expose. */
+const storeOf = snapshot => ({ getSnapshot: () => snapshot, subscribe: () => () => {} })
+
 const list = {
   ids: ['s1', 's2', 's3'],
   byId: {
@@ -140,7 +145,7 @@ const ctx = {
   },
   get(name) {
     if (name === 'uiWorkspace') return { openSession: id => opened.push(id) }
-    if (name === 'uiSession') return { sessionStatus: { getSnapshot: () => statuses } }
+    if (name === 'uiSession') return { sessionStatus: storeOf(statuses) }
     if (name === 'sessions') return { list: { getSnapshot: () => list } }
     return undefined
   },
@@ -160,6 +165,13 @@ check('slot registrations', registered.map(s => ({
   name: s.registered.name, id: s.registered.id, order: s.registered.order, locale: s.registered.locale,
 })), [{ name: 'shell.overlay', id: 'approval-radar', order: 900, locale: 'approvalRadar' }])
 
+// The radar reads the status table off the `uiSession` service (a plain field
+// on 0.2.x, the `uiSession.sessionStatus` sub-service on 0.3.x) instead of the
+// `useSessionStatus` root hook, whose owning package moved between versions.
+// The seat therefore has to carry the table itself.
+check('slot inject carries the status table',
+  typeof registered[0].registered.inject().statusStore.getSnapshot, 'function')
+
 check('shortcut id', shortcuts[0].id, 'approvalRadar.next')
 check('shortcut profiles (no web:linux, deliberately)', Object.keys(shortcuts[0].defaults), [
   'desktop:macos', 'desktop:windows', 'desktop:linux', 'web:macos', 'web:windows',
@@ -169,7 +181,7 @@ check('shortcut regions', shortcuts[0].regions, ['page', 'editable'])
 
 // The shortcut resolves against the snapshot the mounted radar published.
 registered[0].component({
-  useSessionStatus: selector => selector(statuses),
+  statusStore: storeOf(statuses),
   useSessions: selector => selector(list),
   jumpTo: id => opened.push(id),
   t: key => key,
@@ -185,7 +197,7 @@ const hostile = new Map([['sX', { running: true, pendingInteraction: { kind: 'to
 statuses.clear()
 for (const [k, v] of hostile) statuses.set(k, v)
 registered[0].component({
-  useSessionStatus: selector => selector(statuses),
+  statusStore: storeOf(statuses),
   useSessions: selector => selector(list),
   jumpTo: id => opened.push(id),
   t: key => key,
@@ -202,7 +214,7 @@ const finishedOnly = new Map([
 statuses.clear()
 for (const [k, v] of finishedOnly) statuses.set(k, v)
 registered[0].component({
-  useSessionStatus: selector => selector(statuses),
+  statusStore: storeOf(statuses),
   useSessions: selector => selector(list),
   jumpTo: id => opened.push(id),
   t: key => key,
@@ -213,6 +225,30 @@ check('finished sessions are not shortcut targets', shortcuts[0].resolve().statu
 check('style element installed', head.children.filter(el => el.id === 'dsh-approval-radar-style').length, 1)
 check('style carries the pill rule', /\.approval-radar-pill/.test(head.children[0].textContent), true)
 check('style carries the finished pill rule', /\.approval-radar-pill-done/.test(head.children[0].textContent), true)
+
+// 0.3.x moved the table onto the `uiSession.sessionStatus` sub-service and left
+// the 0.2.x field behind. A second apply against that shape must resolve the
+// sub-service; the first run above only exercises the fallback.
+const subServiceRegistrations = []
+const subServiceStore = storeOf(new Map())
+const ctx03 = {
+  ...ctx,
+  get(name) {
+    if (name === 'uiSession.sessionStatus') return subServiceStore
+    if (name === 'uiSession') return {}
+    return ctx.get(name)
+  },
+  slots: {
+    inject: ctx.slots.inject,
+    register(options, component) {
+      subServiceRegistrations.push({ options, component })
+      return () => {}
+    },
+  },
+}
+loaded.exports.apply(ctx03)
+check('0.3 sub-service wins over the 0.2 field',
+  subServiceRegistrations[0].options.inject().statusStore, subServiceStore)
 
 if (failures.length > 0) {
   console.error(`\n${failures.length} failure(s):\n${failures.join('\n')}`)

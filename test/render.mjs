@@ -59,6 +59,9 @@ const ReactStub = {
   useState: initial => [typeof initial === 'boolean' ? (globalThis.__expanded ?? initial) : initial, () => {}],
   useMemo: fn => fn(),
   useEffect: () => {},
+  useCallback: fn => fn,
+  // The component only reads the table, so a single snapshot call is enough.
+  useSyncExternalStore: (subscribe, getSnapshot) => getSnapshot(),
 }
 
 vm.createContext(sandbox)
@@ -94,9 +97,12 @@ const list = {
   projectionsBySession: {},
 }
 
+/** The `{ getSnapshot, subscribe }` shape both DSH versions expose. */
+const storeOf = snapshot => ({ getSnapshot: () => snapshot, subscribe: () => () => {} })
+
 function render(statuses, sessions = list) {
   return Component({
-    useSessionStatus: selector => selector(statuses),
+    statusStore: storeOf(statuses),
     useSessions: selector => selector(sessions),
     jumpTo,
     t: (key, params) => {
@@ -201,6 +207,15 @@ check('case7 rows are grouped and ordered', rows7, [
 ])
 check('case7 finished row is marked', findByClass(tree7, 'approval-radar-item-done').length, 1)
 check('case7 finished kind is marked', findByClass(tree7, 'approval-radar-item-kind-done').length, 1)
+
+// Case 10: a composition without the status table degrades to "nothing to show"
+// instead of throwing out of the slot entry.
+check('case10 missing status table renders nothing', Component({
+  statusStore: undefined,
+  useSessions: selector => selector(list),
+  jumpTo,
+  t: key => key,
+}), null)
 
 if (failures.length > 0) {
   console.error(`\n${failures.length} failure(s):\n${failures.join('\n')}`)

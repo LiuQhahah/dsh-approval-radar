@@ -3,13 +3,15 @@
  *
  * The problem it solves: with several Sessions open in several browser tabs, a
  * Session blocked on an approval is invisible unless you happen to be looking
- * at that tab. The Harness already projects the fact into the browser —
- * `@deepseek-ai/dsh-client-ui-session` publishes
- * `sessionStatus: Map<SessionId, { running, pendingInteraction, completionUnread }>`,
- * `@deepseek-ai/dsh-client-ui-approval` fills `pendingInteraction` with
+ * at that tab. The Harness already projects the fact into the browser as
+ * `sessionStatus: Map<SessionId, { running, pendingInteraction, completionUnread }>`
+ * — `@deepseek-ai/dsh-client-ui-approval` fills `pendingInteraction` with
  * `kind: 'approval'` for every pending `approval/request` waterfall, and
  * `completionUnread` is raised when a Session stops running — but nothing
  * outside the sidebar row consumes either one, so you still have to hunt.
+ * Which package publishes that table moved in 0.3 (see `resolveStatusStore`),
+ * so this module reads the service rather than the slot's `useSessionStatus`
+ * prop.
  *
  * This module consumes that projection in three places:
  *
@@ -474,6 +476,45 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * The Session status table this Client publishes, whichever package owns it.
+     *
+     * 0.2.x keeps it as a plain field on the `uiSession` service. 0.3.0 moved the
+     * table into `@deepseek-ai/dsh-client-ui-session-status`, which registers it
+     * as the `uiSession.sessionStatus` sub-service — so the package publishing
+     * the `useSessionStatus` root hook now depends on the DSH version, and
+     * `dsh.client.inject` can only name one of them. Both expose the same
+     * `{ getSnapshot, subscribe }` shape, so reading it off the service keeps
+     * this plugin working across the move without a version switch.
+     * @param ctx - Client root context.
+     * @returns the status table, or undefined in a composition without one.
+     */
+    function resolveStatusStore(ctx) {
+      return ctx.get?.('uiSession.sessionStatus') ?? ctx.get?.('uiSession')?.sessionStatus
+    }
+
+    /**
+     * Subscribe to the status table through React's own external-store hook.
+     *
+     * A missing table yields `undefined` instead of throwing: `collectWaiting`
+     * already treats that as "nothing to show", so a composition without the
+     * status plugin loses the radar rather than blanking the slot entry with a
+     * `useSessionStatus is not a function` crash.
+     * @param store - status table, or undefined before the service is provided.
+     * @returns the current `Map<SessionId, SessionStatus>`, or undefined.
+     */
+    function useStatusSnapshot(store) {
+      const subscribe = React.useCallback(
+        listener => (store === undefined ? () => {} : store.subscribe(listener)),
+        [store],
+      )
+      const getSnapshot = React.useCallback(
+        () => (store === undefined ? undefined : store.getSnapshot()),
+        [store],
+      )
+      return React.useSyncExternalStore(subscribe, getSnapshot)
+    }
+
+    /**
      * Focus the approval card that `openSession` just put in the composer.
      *
      * `ApprovalCard` only honours Enter / Escape while the event target is
@@ -510,9 +551,10 @@ window.__ModuleLoader__.load({
      * The shortcut resolver needs the same answer the pill renders, but it runs
      * outside any slot render and therefore has no standard hooks. Reading the
      * services through `ctx.get` from the shortcut scope came back empty in
-     * practice, so the component — which is *handed* `useSessionStatus` and
-     * `useSessions` as standard props — publishes what it already computed.
-     * Before the first render this stays `null` and the shortcut passes.
+     * practice, so the component — which is handed `useSessions` as a standard
+     * prop, plus this plugin's own `statusStore` and `jumpTo` — publishes what
+     * it already computed. Before the first render this stays `null` and the
+     * shortcut passes.
      */
     let waitingSnapshot = null
 
@@ -520,12 +562,12 @@ window.__ModuleLoader__.load({
      * Floating radar: a pill counting the Sessions waiting for the user, and a
      * list that jumps to any of them.
      *
-     * Root-scope slots receive `useSessions` / `useSessionStatus` as standard
-     * props; `jumpTo` comes from this plugin's own `inject` seat.
+     * Root-scope slots receive `useSessions` as a standard prop; `jumpTo` and the
+     * status table come from this plugin's own `inject` seat.
      */
     function ApprovalRadar(props) {
-      const { useSessionStatus, useSessions, jumpTo, t } = props
-      const statuses = useSessionStatus(snapshot => snapshot)
+      const { useSessions, statusStore, jumpTo, t } = props
+      const statuses = useStatusSnapshot(statusStore)
       const list = useSessions(snapshot => snapshot)
       const [expanded, setExpanded] = React.useState(false)
       const text = typeof t === 'function' ? t : tr
@@ -697,7 +739,11 @@ window.__ModuleLoader__.load({
           id: 'approval-radar',
           order: 900,
           locale: NS,
-          inject: () => ({ jumpTo }),
+          // Resolved per render rather than once at apply time: on 0.3.x the
+          // table belongs to a package this plugin cannot name in
+          // `dsh.client.inject`, so it may be provided after this plugin is
+          // applied but before the shell first renders the seat.
+          inject: () => ({ jumpTo, statusStore: resolveStatusStore(ctx) }),
         }, ApprovalRadar)
       })
       // Optional: the seat is absent in compositions without the shortcut

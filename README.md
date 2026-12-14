@@ -10,7 +10,7 @@
 
 还有第二种情况：某个 session 跑完了，侧栏给它标了个绿点，可你正在别的 tab 里干活，看不见。
 
-DeepSeek Harness 其实已经把两件事都投影到了浏览器：`@deepseek-ai/dsh-client-ui-session` 发布的 `sessionStatus` 里，每个 session 都带 `pendingInteraction`（谁在等你）和 `completionUnread`（谁在你不在时跑完了）。只是除了侧栏那个小圆点，没有任何地方消费它们。这个插件就消费它们。
+DeepSeek Harness 其实已经把两件事都投影到了浏览器：`sessionStatus` 表里，每个 session 都带 `pendingInteraction`（谁在等你）和 `completionUnread`（谁在你不在时跑完了）。这张表在 0.2.x 由 `@deepseek-ai/dsh-client-ui-session` 发布，0.3 起搬到 `@deepseek-ai/dsh-client-ui-session-status`；插件直接读 `uiSession.sessionStatus` 服务，两边都认。只是除了侧栏那个小圆点，没有任何地方消费它们。这个插件就消费它们。
 
 和系统通知类插件的区别：本插件全程在页面里，不需要通知权限，也不依赖窗口是否在后台 —— 你正盯着这个窗口、只是在别的 tab 里时，它照样把待办摆在你眼前。系统通知在窗口处于前台时通常不会弹出，而「切 tab 找人」恰好就发生在这时候。
 
@@ -55,7 +55,7 @@ dsh plugin --profile web add link:"$(git rev-parse --show-toplevel)"
    ```jsonc
    // ~/.dsh/profiles/web/package.json
    {
-     "dependencies": { "dsh-approval-radar": "^0.1.0" },
+     "dependencies": { "dsh-approval-radar": "^0.2.0" },
      "dsh": { "profile": { "bundles": [ /* … */, "dsh-approval-radar" ] } }
    }
    ```
@@ -70,7 +70,7 @@ dsh plugin --profile web remove dsh-approval-radar
 
 ## 要求
 
-- DeepSeek Harness `>= 0.2.2-rc.5`（`package.json` 的 `engines.dsh` 声明，装到更老的版本会被直接拒绝，而不是静默出错）。
+- DeepSeek Harness `>= 0.2.2-rc.5 < 0.4.0-0`（`package.json` 的 `engines.dsh` 声明，装到范围外的版本会被直接拒绝，而不是静默出错）。0.2.x 与 0.3.x 都按各自的接口适配过：0.3 把状态表从 `ui-session` 挪到了 `dsh-client-ui-session-status`，插件改为直接读 `uiSession.sessionStatus` 服务，不再依赖由哪个包发布 root hook。**0.3 的适配来自包源码比对，没有在真实 0.3 实例上实测**。上界写成 `< 0.4.0-0` 而不是 `< 0.4.0`，是因为 DSH 用 `includePrerelease` 校验范围，`< 0.4.0` 会放进 `0.4.0-rc.1`。
 - Node.js `>= 20`（`engines.node` 声明）。
 - `pnpm` 在 `PATH` 上：`dsh plugin` 只是把参数转发给 pnpm，没装会报 `spawn pnpm ENOENT`（exit 127）。手动安装那一步的 `pnpm install` 也需要它。
 - Web GUI（`dsh web` 或桌面版）。桌面版共用同一套前端，浮标与快捷键应当同样可用，但**未在桌面版实测**；系统通知不是本插件的路径。
@@ -99,8 +99,8 @@ npm test
 
 两个测试都在 Node 里跑，不需要 dsh 安装，也不需要浏览器。`test/` 会随 npm 包一起发布，所以从 npm 装下来的副本里跑 `npm test` 同样能过（不需要 `npm install` 装任何依赖）：
 
-- `test/registrations.mjs` — 用 `node:vm` 加载 `client.js`，断言模块 id、导出、注入的服务、注册的三条 effect、双语字典、`shell.overlay` 座位、快捷键的五个 profile 与绑定、`resolve()` 的跳转目标（并确认已完成的会话不是跳转目标），以及原型链污染（`kind: 'toString'`）被忽略。
-- `test/render.mjs` — 用线性 hook 顺序的 React 桩渲染组件，断言胶囊文案的三种形态（只待办 / 只完成 / 两者都有）、无内容时不渲染、面板分组与行序（待办 approval → plan-review → question，完成组在其下）与每行内容。
+- `test/registrations.mjs` — 用 `node:vm` 加载 `client.js`，断言模块 id、导出、注入的服务、注册的 effect、双语字典、`shell.overlay` 座位以及它注入的状态表（0.2 的字段路径与 0.3 的子服务路径各一次）、快捷键的五个 profile 与绑定、`resolve()` 的跳转目标（并确认已完成的会话不是跳转目标），以及原型链污染（`kind: 'toString'`）被忽略。
+- `test/render.mjs` — 用线性 hook 顺序的 React 桩渲染组件，断言胶囊文案的三种形态（只待办 / 只完成 / 两者都有）、无内容时不渲染、面板分组与行序（待办 approval → plan-review → question，完成组在其下）与每行内容，以及缺状态表时降级为不渲染。
 
 ## 已验证
 
