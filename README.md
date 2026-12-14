@@ -102,9 +102,11 @@ clone 下来后跑一次 `git config core.hooksPath .githooks`，之后每次 co
 
 三个测试都在 Node 里跑，不需要 dsh 安装，也不需要浏览器。`test/` 会随 npm 包一起发布，所以从 npm 装下来的副本里跑 `npm test` 同样能过（不需要 `npm install` 装任何依赖）：
 
-- `test/registrations.mjs` — 用 `node:vm` 加载 `client.js`，断言模块 id、导出、注入的服务、注册的 effect、双语字典、`shell.overlay` 座位以及它注入的状态表（0.2 的字段路径与 0.3 的子服务路径各一次）、快捷键的五个 profile 与绑定、`resolve()` 的跳转目标（并确认已完成的会话不是跳转目标），以及原型链污染（`kind: 'toString'`）被忽略。
-- `test/render.mjs` — 用线性 hook 顺序的 React 桩渲染组件，断言胶囊文案的三种形态（只待办 / 只完成 / 两者都有）、无内容时不渲染、面板分组与行序（待办 approval → plan-review → question，完成组在其下）与每行内容，以及子代理的两种判据各自被过滤、子代理的待处理交互不被过滤、缺状态表时降级为不渲染。
-- `test/engines.mjs` — 断言 `engines.dsh` 的上界写成 `<X.Y.Z-0`。DSH 用 `includePrerelease` 校验范围，裸的 `< 0.4.0` 会放进 `0.4.0-rc.1`；这条把「上界必须带 `-0`」锁成检查，避免下次又写回去。
+- `test/registrations.mjs` — 模块契约：注册了什么、注入了什么、快捷键绑定与 `resolve()` 的跳转目标。
+- `test/render.mjs` — 渲染行为：胶囊文案、面板分组与行序、哪些会话被过滤、缺状态表时怎么降级。
+- `test/engines.mjs` — 包清单契约：`engines.dsh` 的形状。
+
+这里只写职责，不复述断言清单 —— 清单会随测试改动漂移，以文件本身为准。
 
 ## 已验证
 
