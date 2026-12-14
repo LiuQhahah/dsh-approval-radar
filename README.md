@@ -98,6 +98,8 @@ dsh plugin --profile web remove dsh-approval-radar
 npm test
 ```
 
+clone 下来后跑一次 `git config core.hooksPath .githooks`，之后每次 commit 前会自动跑 `npm test`（`.githooks/pre-commit`，零依赖，不需要 install）。这条配置是本地的，不会被提交。
+
 两个测试都在 Node 里跑，不需要 dsh 安装，也不需要浏览器。`test/` 会随 npm 包一起发布，所以从 npm 装下来的副本里跑 `npm test` 同样能过（不需要 `npm install` 装任何依赖）：
 
 - `test/registrations.mjs` — 用 `node:vm` 加载 `client.js`，断言模块 id、导出、注入的服务、注册的 effect、双语字典、`shell.overlay` 座位以及它注入的状态表（0.2 的字段路径与 0.3 的子服务路径各一次）、快捷键的五个 profile 与绑定、`resolve()` 的跳转目标（并确认已完成的会话不是跳转目标），以及原型链污染（`kind: 'toString'`）被忽略。

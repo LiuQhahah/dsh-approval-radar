@@ -1,0 +1,9 @@
+#!/bin/sh
+# Run the test suite before every commit.
+#
+# Enable once per clone:  git config core.hooksPath .githooks
+#
+# The suite is dependency-free (plain `node`), so this needs no install step.
+set -e
+cd "$(git rev-parse --show-toplevel)"
+exec npm test
