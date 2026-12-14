@@ -87,6 +87,7 @@ dsh plugin --profile web remove dsh-approval-radar
 - 宿主半侧（`index.js`）是空的：所有数据都已在浏览器里，不需要 Host 路由，不需要额外 IPC。
 - 徽标挂在 `shell.overlay`（frame 级浮层，本身 click-through，条目各自 opt-in 指针事件），不与侧栏 / 右栏 / 底部栏抢座位。
 - 「跑完了」不是审批的一种：它是 `completionUnread`，由 `UiSession.observeRunning` 在会话从 running 变为不 running 时置位，会话重新开始运行、或成为主视图时清除。两者天然互斥 —— 卡在审批上的会话仍在回合内，`running` 依然是 `true`，所以永远不会同时出现。
+- 子代理（subagent）的完成不计入：委托出去的 child 是你派出去的活，跑完不需要人处理；宿主把它的 `approvalPolicy` 钉死为 `never`（`dsh-subagent/child-agent.d.ts`），所以它不会卡在审批上。判定只看列表行的 `origin === 'subagent'` —— **不能用 `parentId`**：宿主文档明确说普通 fork 也可能保留这个字段，按它过滤会把 fork 会话的完成一起吞掉。只过滤「已完成」这一组；万一别的待处理交互落到子会话上，它仍然会显示，`openSession` 接受 subagent 目标，点进去能处理。
 - `document.title` 的处理：`dsh-client-ui-layout` 的 `DocumentTitle` 会在会话切换时重写整个标题，所以本插件把 `⚠N ✓M ` 前缀贴回剥离后的基名上。观察范围只限 `<title>` 元素本身（另有一个 `<head>` childList observer 负责在标题元素被整个替换时重挂），不监听 `<head>` 的子树内容 —— 否则样式表、`<meta>`、preload 的任何变动都会白跑一遍。自己写的那次按值识别，不触发回环。
 - 纯 JS、免构建：`client.js` 直接是浏览器侧 bundle（`window.__ModuleLoader__.load`），改完文件刷新页面即生效。
 - 快捷键是浮标的附加层，不是独立能力：`resolve()` 读的是浮标组件渲染时发布的行集合（`waitingSnapshot`），首帧之前为 `null`，此时快捷键直接放行。正常组合下浮标必然挂载，所以实际感知不到；但如果你把 `shell.overlay` 座位拿掉，快捷键会静默失效而不是另找数据源。
@@ -100,7 +101,7 @@ npm test
 两个测试都在 Node 里跑，不需要 dsh 安装，也不需要浏览器。`test/` 会随 npm 包一起发布，所以从 npm 装下来的副本里跑 `npm test` 同样能过（不需要 `npm install` 装任何依赖）：
 
 - `test/registrations.mjs` — 用 `node:vm` 加载 `client.js`，断言模块 id、导出、注入的服务、注册的 effect、双语字典、`shell.overlay` 座位以及它注入的状态表（0.2 的字段路径与 0.3 的子服务路径各一次）、快捷键的五个 profile 与绑定、`resolve()` 的跳转目标（并确认已完成的会话不是跳转目标），以及原型链污染（`kind: 'toString'`）被忽略。
-- `test/render.mjs` — 用线性 hook 顺序的 React 桩渲染组件，断言胶囊文案的三种形态（只待办 / 只完成 / 两者都有）、无内容时不渲染、面板分组与行序（待办 approval → plan-review → question，完成组在其下）与每行内容，以及缺状态表时降级为不渲染。
+- `test/render.mjs` — 用线性 hook 顺序的 React 桩渲染组件，断言胶囊文案的三种形态（只待办 / 只完成 / 两者都有）、无内容时不渲染、面板分组与行序（待办 approval → plan-review → question，完成组在其下）与每行内容，以及子代理的两种判据各自被过滤、子代理的待处理交互不被过滤、缺状态表时降级为不渲染。
 
 ## 已验证
 

@@ -208,6 +208,53 @@ check('case7 rows are grouped and ordered', rows7, [
 check('case7 finished row is marked', findByClass(tree7, 'approval-radar-item-done').length, 1)
 check('case7 finished kind is marked', findByClass(tree7, 'approval-radar-item-kind-done').length, 1)
 
+// Case 8: a delegated child finishing is not news for the user. The Host pins a
+// child's approval policy to `never`, so a child's turn ending never needs a
+// human; only the child is dropped, a top-level Session still counts.
+const listWithChild = {
+  ...listNoMain,
+  byId: {
+    ...listNoMain.byId,
+    sub1: {
+      id: 'sub1', title: 'Child task', displayTitle: 'Child task',
+      cwd: '/Users/me/proj/a', parentId: 's1', origin: 'subagent', retainedBy: {},
+    },
+  },
+}
+check('case8 child completion alone renders nothing',
+  render(new Map([finished('sub1')]), listWithChild), null)
+const tree8 = render(new Map([finished('s2'), finished('sub1')]), listWithChild)
+check('case8 child completion is not counted', pillText(tree8), '1 session finished')
+
+// Case 8b/8c: the predicate has two arms. Cover each alone, so deleting either
+// one fails a test instead of hiding behind the other.
+const listWithArms = {
+  ...listNoMain,
+  byId: {
+    ...listNoMain.byId,
+    originOnly: {
+      id: 'originOnly', title: 'Origin only', displayTitle: 'Origin only',
+      origin: 'subagent', retainedBy: {},
+    },
+    parentOnly: {
+      id: 'parentOnly', title: 'Parent only', displayTitle: 'Parent only',
+      parentId: 's1', retainedBy: {},
+    },
+  },
+}
+check('case8b origin-only child completion is filtered',
+  render(new Map([finished('originOnly')]), listWithArms), null)
+// A historical ordinary fork may keep `parentId` without `origin`; the Host's
+// own type docs say presence alone does not classify a Session as a subagent,
+// so its completion must still be advertised.
+check('case8c parentId-only row is a fork, not a child',
+  pillText(render(new Map([finished('parentOnly')]), listWithArms)), '1 session finished')
+
+// Case 9: a pending interaction on a child would still be actionable —
+// `openSession` accepts a subagent target — so it stays in the waiting group.
+const tree9 = render(new Map([status('sub1', 'question')]), listWithChild)
+check('case9 child pending still counts', pillText(tree9), '1 session needs you')
+
 // Case 10: a composition without the status table degrades to "nothing to show"
 // instead of throwing out of the slot entry.
 check('case10 missing status table renders nothing', Component({

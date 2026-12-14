@@ -415,6 +415,22 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Whether a list row is a Session delegated to a subagent.
+     *
+     * `origin` is the only field that classifies: `dsh-session/types` says a
+     * `parentSession` is "the direct creator of a subagent Session", but warns
+     * that "ordinary forks omit this field; historical ordinary forks may
+     * retain their source id here. Presence alone does not classify a Session
+     * as a subagent; use `origin` for that distinction". Keying on `parentId`
+     * would therefore hide the completion of a forked Session.
+     * @param summary - list row, or undefined for a status with no row.
+     * @returns true when the row belongs to a delegated child.
+     */
+    function isDelegatedChild(summary) {
+      return summary !== undefined && summary.origin === 'subagent'
+    }
+
+    /**
      * Every Session worth surfacing, sorted by kind then title.
      *
      * Two sources, deliberately kept distinguishable by `kind`:
@@ -430,6 +446,14 @@ window.__ModuleLoader__.load({
      * The two are mutually exclusive by construction: a Session blocked on an
      * approval is still inside its turn, so `running` stays true and
      * `completionUnread` is never set.
+     *
+     * Delegated child Sessions are filtered out of the finished group only. A
+     * child is work this Session handed off: its completion needs nothing from
+     * the user, and the Host pins a delegated child's `approvalPolicy` to
+     * `'never'` (`dsh-subagent/child-agent.d.ts`), so a child never waits on an
+     * approval. Another kind of pending interaction is still surfaced if one
+     * appears on a child, because `openSession` accepts a subagent target and
+     * it would be actionable.
      * @param statuses - `sessionStatus` snapshot.
      * @param list - `sessions.list` snapshot.
      * @returns one row per waiting or finished Session.
@@ -448,6 +472,7 @@ window.__ModuleLoader__.load({
         const meta = kind === undefined ? undefined : KINDS.get(kind)
         if (meta === undefined) continue
         const summary = list === undefined ? undefined : list.byId[sessionId]
+        if (kind === 'done' && isDelegatedChild(summary)) continue
         const title = summary === undefined
           ? sessionId
           : (summary.title?.trim() || summary.displayTitle || sessionId)
