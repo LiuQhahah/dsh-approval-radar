@@ -21,7 +21,7 @@ Install root: `$(npm root -g)/@deepseek-ai/dsh/node_modules/@deepseek-ai/`.
 | --- | --- | --- |
 | session status table | `ctx.get('uiSession.sessionStatus')` (0.3) or `ctx.get('uiSession').sessionStatus` (0.2) | `Map<SessionId, SessionStatus>`: pending + finished counts |
 | workspace | `ctx.get('uiWorkspace')` | `openSession(target)` to jump |
-| session catalog | `ctx.get('sessions')` | list rows, `subagentAddress(id)` |
+| session catalog | `ctx.get('sessions')` | list rows, `updatedAt` (per-completion key for dismissals), `subagentAddress(id)` |
 | shortcuts | `ctx.inject(['shortcuts'], …)` | the ⌘⇧J command |
 
 ## Version drift
@@ -31,6 +31,8 @@ Install root: `$(npm root -g)/@deepseek-ai/dsh/node_modules/@deepseek-ai/`.
 | status table | plain field on the `uiSession` service | sub-service `uiSession.sessionStatus`, owned by `dsh-client-ui-session-status` |
 | `useSessionStatus` root hook | published by `dsh-client-ui-session` | published by `dsh-client-ui-session-status` |
 | `SessionStatus.completionFailed` | absent | new field |
+
+The list row's `SessionSummary.updatedAt` is read (it keys dismissal per completion) and never written.
 
 Both versions expose the table as `{ getSnapshot, subscribe }`, which is why
 `client.js` reads the service instead of the root hook: the hook's owner is

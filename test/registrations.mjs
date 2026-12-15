@@ -169,7 +169,7 @@ check('effects registered', effects, [
   'approval-radar: styles',
   'approval-radar: jump shortcut',
 ])
-check('locale dictionaries', localeRegs.map(r => [r.locale, r.keys]), [['zh', 17], ['en', 17]])
+check('locale dictionaries', localeRegs.map(r => [r.locale, r.keys]), [['zh', 18], ['en', 18]])
 
 const registered = slots.filter(s => s.registered !== undefined)
 check('slot registrations', registered.map(s => ({

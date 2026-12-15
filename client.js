@@ -77,6 +77,7 @@ window.__ModuleLoader__.load({
       panelFinished: 'Finished',
       dismissAll: 'Dismiss all',
       dismissHint: 'Hide these from the radar. The sidebar keeps its finished dot.',
+      dismissLabel: 'Dismiss all finished — hides them from this radar; the sidebar keeps its finished dots',
       kindApproval: 'approval',
       kindPlanReview: 'plan review',
       kindQuestion: 'question',
@@ -97,6 +98,7 @@ window.__ModuleLoader__.load({
       panelFinished: '已完成',
       dismissAll: '全部忽略',
       dismissHint: '从雷达里隐藏；侧栏的完成标记不受影响',
+      dismissLabel: '全部忽略已完成会话 —— 仅从本雷达隐藏；侧栏的完成标记不受影响',
       kindApproval: '待审批',
       kindPlanReview: '待确认计划',
       kindQuestion: '待回答',
@@ -513,6 +515,7 @@ window.__ModuleLoader__.load({
           kind,
           title,
           cwd: summary === undefined ? undefined : summary.cwd,
+          updatedAt: summary === undefined || summary.updatedAt === undefined ? 0 : summary.updatedAt,
           order: meta.order,
         })
       }
@@ -550,58 +553,61 @@ window.__ModuleLoader__.load({
     }
 
     /**
-     * Finished Sessions the user has dismissed from the radar.
+     * Finished Sessions the user has dismissed from the radar, keyed by the
+     * list row's `updatedAt` at the moment of dismissal.
      *
      * Dismissal is a notification concern, not host read state: the Host keeps
      * `completionUnread` — and the sidebar's finished dot — until the Session
      * runs again or becomes the main view, neither of which this plugin can
      * trigger. What it can do is stop announcing what the user already saw.
      *
-     * A dismissed Session leaves the set as soon as it runs again, so its next
-     * completion is announced afresh instead of being silenced forever.
-     * @returns remembered Session ids; empty when storage is missing or broken.
+     * The stamp is what makes dismissal per-completion rather than permanent:
+     * a Session that runs again gets a newer `updatedAt`
+     * (`dsh-api-session-controller/lib/types/client/sessions/service.d.ts`),
+     * so the stored entry stops matching and the next completion is announced
+     * afresh — even when the new turn happened while this tab was closed.
+     * @returns remembered `sessionId -> updatedAt` pairs; empty when storage is
+     * missing or broken.
      */
     function loadDismissed() {
       try {
         const raw = localStorage.getItem(DISMISS_KEY)
         const parsed = raw === null ? undefined : JSON.parse(raw)
-        return Array.isArray(parsed)
-          ? new Set(parsed.filter(id => typeof id === 'string'))
-          : new Set()
+        if (!Array.isArray(parsed)) return new Map()
+        const entries = []
+        for (const entry of parsed) {
+          if (Array.isArray(entry) && typeof entry[0] === 'string' && typeof entry[1] === 'number') {
+            entries.push([entry[0], entry[1]])
+          }
+        }
+        return new Map(entries)
       } catch (_error) {
         // Private mode, disabled storage, or a corrupt value: dismissing simply
         // does not survive the reload.
-        return new Set()
+        return new Map()
       }
     }
 
-    /** @param ids - dismissed Session ids to persist. */
-    function saveDismissed(ids) {
+    /** @param dismissed - `sessionId -> updatedAt` pairs to persist. */
+    function saveDismissed(dismissed) {
       try {
-        localStorage.setItem(DISMISS_KEY, JSON.stringify([...ids]))
+        localStorage.setItem(DISMISS_KEY, JSON.stringify([...dismissed]))
       } catch (_error) {
         // Nothing to do: the radar keeps working, only persistence is lost.
       }
     }
 
     /**
-     * Drop dismissed ids whose Session is running again.
+     * Whether a finished row was dismissed at its current completion.
      *
-     * Runs as an effect rather than inside the filter so the set stays small and
-     * a Session that starts a new turn is re-armed for its next completion.
-     * @param dismissed - current set.
-     * @param statuses - `sessionStatus` snapshot.
-     * @returns a replacement set, or null when nothing changed.
+     * A newer `updatedAt` means the Session has been active since, so the old
+     * dismissal no longer applies.
+     * @param dismissed - remembered pairs.
+     * @param row - finished row, carrying its row's `updatedAt`.
+     * @returns true when this exact completion was already dismissed.
      */
-    function pruneDismissed(dismissed, statuses) {
-      if (dismissed.size === 0 || statuses === undefined) return null
-      let next = null
-      for (const sessionId of dismissed) {
-        if (statuses.get(sessionId)?.running !== true) continue
-        next ??= new Set(dismissed)
-        next.delete(sessionId)
-      }
-      return next
+    function isDismissed(dismissed, row) {
+      return dismissed.get(row.sessionId) === row.updatedAt
     }
 
     /**
@@ -703,21 +709,16 @@ window.__ModuleLoader__.load({
       // Dismissal only ever hides the finished group; a pending row is a
       // decision that still blocks the agent, so it is never hidden.
       const pendingRows = reachable.filter(row => row.kind !== 'done')
-      const doneRows = reachable.filter(row => row.kind === 'done' && !dismissed.has(row.sessionId))
+      const doneRows = reachable.filter(row => row.kind === 'done' && !isDismissed(dismissed, row))
 
-      // Re-arm a Session that started a new turn, and persist what is left.
-      React.useEffect(() => {
-        const next = pruneDismissed(dismissed, statuses)
-        if (next !== null) setDismissed(next)
-      }, [dismissed, statuses])
       React.useEffect(() => { saveDismissed(dismissed) }, [dismissed])
 
       /** Hide every finished Session currently listed, and remember it. */
       const dismissAll = () => {
         if (doneRows.length === 0) return
-        const next = new Set(dismissed)
-        for (const row of doneRows) next.add(row.sessionId)
-        for (const sessionId of next) {
+        const next = new Map(dismissed)
+        for (const row of doneRows) next.set(row.sessionId, row.updatedAt)
+        for (const sessionId of next.keys()) {
           if (next.size <= DISMISS_LIMIT) break
           next.delete(sessionId)
         }
@@ -841,6 +842,7 @@ window.__ModuleLoader__.load({
                     type: 'button',
                     className: 'approval-radar-dismiss',
                     title: text('dismissHint'),
+                    'aria-label': text('dismissLabel'),
                     onClick: dismissAll,
                   }, text('dismissAll')),
                 ),

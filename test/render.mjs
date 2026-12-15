@@ -14,25 +14,6 @@ function check(label, actual, expected) {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${label}`)
 }
 
-const dictionary = {
-  pillOne: '1 session needs you',
-  pillMany: '{n} sessions need you',
-  pillDoneOne: '1 session finished',
-  pillDoneMany: '{n} sessions finished',
-  pillBoth: '⚠{pending} · ✓{done}',
-  pillTitle: 'Sessions waiting for you',
-  pillTitleDone: 'Sessions that finished while you were away',
-  panelTitle: 'Waiting for you',
-  panelFinished: 'Finished',
-  dismissAll: 'Dismiss all',
-  dismissHint: 'Hide these from the radar.',
-  kindApproval: 'approval',
-  kindPlanReview: 'plan review',
-  kindQuestion: 'question',
-  kindDone: 'finished',
-  noCwd: 'no workspace',
-}
-
 const documentStub = {
   head: { querySelector: () => null, appendChild: () => {}, children: [] },
   title: 'DeepSeek Harness',
@@ -45,10 +26,14 @@ const documentStub = {
 const storage = makeStorage()
 
 const sandbox = {
-  window: { __ModuleLoader__: { load({ factory }) { sandbox.__exports = factory(name => {
-    if (name !== 'react') throw new Error(`unexpected require: ${name}`)
-    return ReactStub
-  }) } } },
+  window: {
+    __ModuleLoader__: { load({ factory }) { sandbox.__exports = factory(name => {
+      if (name !== 'react') throw new Error(`unexpected require: ${name}`)
+      return ReactStub
+    }) } },
+    addEventListener: () => {},
+    removeEventListener: () => {},
+  },
   document: documentStub,
   MutationObserver: class { observe() {} disconnect() {} },
   localStorage: storage,
@@ -58,35 +43,129 @@ const sandbox = {
   console,
 }
 
-/** Minimal `localStorage`, reset per test file. */
-function makeStorage(seed = {}) {
-  const map = new Map(Object.entries(seed))
+/** Minimal `localStorage`. */
+function makeStorage() {
+  const map = new Map()
   return {
     getItem: key => (map.has(key) ? map.get(key) : null),
     setItem: (key, value) => { map.set(key, String(value)) },
     removeItem: key => { map.delete(key) },
-    clear: () => { map.clear() },
   }
 }
 
+// Minimal stateful hook runtime: the component is driven through real hook
+// semantics so a click can be performed and its effect asserted, which the
+// previous linear stub (no-op setters and effects) could never do.
+let runtime = null
+
+const depsChanged = (previous, next) => previous === undefined || next === undefined
+  || previous.length !== next.length
+  || next.some((value, index) => !Object.is(value, previous[index]))
+
 const ReactStub = {
   createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat() }),
-  useRef: initial => ({ current: initial }),
-  useState: initial => [typeof initial === 'function' ? initial() : (typeof initial === 'boolean' ? (globalThis.__expanded ?? initial) : initial), () => {}],
-  useMemo: fn => fn(),
-  useEffect: () => {},
-  useCallback: fn => fn,
+  useRef: initial => {
+    const index = runtime.cursor++
+    if (!(index in runtime.hooks)) runtime.hooks[index] = { current: initial }
+    return runtime.hooks[index]
+  },
+  useState: initial => {
+    const index = runtime.cursor++
+    if (!(index in runtime.hooks)) {
+      runtime.hooks[index] = typeof initial === 'function'
+        ? initial()
+        : (typeof initial === 'boolean' ? (globalThis.__expanded ?? initial) : initial)
+    }
+    const set = value => {
+      const next = typeof value === 'function' ? value(runtime.hooks[index]) : value
+      if (Object.is(next, runtime.hooks[index])) return
+      runtime.hooks[index] = next
+      runtime.dirty = true
+    }
+    return [runtime.hooks[index], set]
+  },
+  useMemo: (fn, deps) => {
+    const index = runtime.cursor++
+    const previous = runtime.hooks[index]
+    if (previous === undefined || depsChanged(previous.deps, deps)) runtime.hooks[index] = { value: fn(), deps }
+    return runtime.hooks[index].value
+  },
+  useCallback: (fn, deps) => {
+    const index = runtime.cursor++
+    const previous = runtime.hooks[index]
+    if (previous === undefined || depsChanged(previous.deps, deps)) runtime.hooks[index] = { fn, deps }
+    return runtime.hooks[index].fn
+  },
+  useEffect: (fn, deps) => {
+    const index = runtime.cursor++
+    const previous = runtime.hooks[index]
+    if (previous === undefined || depsChanged(previous.deps, deps)) runtime.effects.push({ index, fn, deps })
+  },
   // The component only reads the table, so a single snapshot call is enough.
   useSyncExternalStore: (subscribe, getSnapshot) => getSnapshot(),
+}
+
+function renderOnce() {
+  runtime.cursor = 0
+  runtime.effects = []
+  runtime.tree = Component(runtime.props)
+  const queued = runtime.effects
+  runtime.effects = []
+  for (const effect of queued) {
+    const slot = runtime.hooks[effect.index]
+    if (slot !== undefined && typeof slot.cleanup === 'function') slot.cleanup()
+    const cleanup = effect.fn()
+    runtime.hooks[effect.index] = { deps: effect.deps, cleanup: typeof cleanup === 'function' ? cleanup : undefined }
+  }
+}
+
+function flush() {
+  let guard = 0
+  while (runtime.dirty) {
+    runtime.dirty = false
+    if (++guard > 50) throw new Error('render loop: component never settled')
+    renderOnce()
+  }
+}
+
+function mount(statuses, sessions = list) {
+  runtime = {
+    hooks: [],
+    effects: [],
+    cursor: 0,
+    dirty: false,
+    tree: null,
+    props: {
+      statusStore: storeOf(statuses),
+      useSessions: selector => selector(sessions),
+      jumpTo,
+      t: translate,
+    },
+  }
+  renderOnce()
+  flush()
+  return runtime
 }
 
 vm.createContext(sandbox)
 vm.runInContext(source, sandbox, { filename: 'client.js' })
 
+let dictionary = {}
+const translate = (key, params) => {
+  const text = dictionary[key] ?? key
+  return params === undefined ? text : text.replace(/\{(\w+)\}/g, (m, name) => String(params[name] ?? m))
+}
+
 const registered = []
 const ctx = {
   effect: fn => fn(),
-  locale: { register: () => () => {}, bind: () => key => key },
+  locale: {
+    register: (ns, locale, dict) => {
+      if (locale === 'en') dictionary = dict
+      return () => {}
+    },
+    bind: () => key => key,
+  },
   slots: {
     inject: (key, cb) => {
       const it = cb()
@@ -105,9 +184,9 @@ const jumpTo = registered[0].options.inject().jumpTo
 const list = {
   ids: ['s1', 's2', 's3'],
   byId: {
-    s1: { id: 's1', title: 'Fix login bug', displayTitle: 'Fix login bug', cwd: '/Users/me/proj/a', retainedBy: { mainView: 1 } },
-    s2: { id: 's2', title: 'Add docs', displayTitle: 'Add docs', cwd: '/Users/me/proj/b', retainedBy: {} },
-    s3: { id: 's3', title: 'Idle', displayTitle: 'Idle', cwd: '/Users/me/proj/c', retainedBy: {} },
+    s1: { id: 's1', title: 'Fix login bug', displayTitle: 'Fix login bug', cwd: '/Users/me/proj/a', retainedBy: { mainView: 1 }, updatedAt: 1 },
+    s2: { id: 's2', title: 'Add docs', displayTitle: 'Add docs', cwd: '/Users/me/proj/b', retainedBy: {}, updatedAt: 1 },
+    s3: { id: 's3', title: 'Idle', displayTitle: 'Idle', cwd: '/Users/me/proj/c', retainedBy: {}, updatedAt: 1 },
   },
   phase: 'ready',
   projectionsBySession: {},
@@ -117,15 +196,13 @@ const list = {
 const storeOf = snapshot => ({ getSnapshot: () => snapshot, subscribe: () => () => {} })
 
 function render(statuses, sessions = list) {
-  return Component({
-    statusStore: storeOf(statuses),
-    useSessions: selector => selector(sessions),
-    jumpTo,
-    t: (key, params) => {
-      const text = dictionary[key] ?? key
-      return params === undefined ? text : text.replace(/\{(\w+)\}/g, (m, name) => String(params[name] ?? m))
-    },
-  })
+  return mount(statuses, sessions).tree
+}
+
+/** Invoke a rendered node's click handler and let the component settle. */
+function click(node) {
+  node.props.onClick()
+  flush()
 }
 
 const textOf = node => {
@@ -281,7 +358,7 @@ check('case10 missing status table renders nothing', Component({
 }), null)
 
 // Case 11: a dismissed finished Session is hidden, and stops counting.
-storage.setItem('dsh-approval-radar:dismissed', JSON.stringify(['s2']))
+storage.setItem('dsh-approval-radar:dismissed', JSON.stringify([['s2', 1]]))
 check('case11 dismissed finished Session renders nothing',
   render(new Map([finished('s2')]), listNoMain), null)
 check('case11 the other finished Session still counts',
@@ -290,7 +367,7 @@ storage.removeItem('dsh-approval-radar:dismissed')
 
 // Case 12: dismissal is for notifications, never for decisions. A pending row
 // with a dismissed id still shows, because it still blocks the agent.
-storage.setItem('dsh-approval-radar:dismissed', JSON.stringify(['s2']))
+storage.setItem('dsh-approval-radar:dismissed', JSON.stringify([['s2', 1]]))
 check('case12 dismissal does not hide a pending row',
   pillText(render(new Map([status('s2', 'approval')]), listNoMain)), '1 session needs you')
 storage.removeItem('dsh-approval-radar:dismissed')
@@ -302,8 +379,48 @@ const tree13 = render(new Map([finished('s2')]), listNoMain)
 const dismiss = findByClass(tree13, 'approval-radar-dismiss')
 check('case13 dismiss button exists', dismiss.length, 1)
 check('case13 dismiss button copy', textOf(dismiss[0]), 'Dismiss all')
-check('case13 dismiss button explains the scope', dismiss[0].props.title, 'Hide these from the radar.')
+check('case13 dismiss button explains the scope', dismiss[0].props.title, 'Hide these from the radar. The sidebar keeps its finished dot.')
 check('case13 dismiss button is wired', typeof dismiss[0].props.onClick, 'function')
+
+// Case 14: clicking Dismiss all hides the finished rows, leaves pending ones,
+// and persists the stamp so the dismissal survives a reload.
+storage.removeItem('dsh-approval-radar:dismissed')
+const rt14 = mount(new Map([status('s1', 'approval'), finished('s2')]), listNoMain)
+click(findByClass(rt14.tree, 'approval-radar-dismiss')[0])
+check('case14 dismiss leaves the pending row', pillText(rt14.tree), '1 session needs you')
+check('case14 dismissal is persisted',
+  JSON.parse(storage.getItem('dsh-approval-radar:dismissed')), [['s2', 1]])
+
+// Case 15: a newer completion re-notifies, even though the Session id was
+// dismissed before — dismissal is per-completion, not permanent.
+const listNewer = {
+  ...listNoMain,
+  byId: { ...listNoMain.byId, s2: { ...listNoMain.byId.s2, updatedAt: 2 } },
+}
+check('case15 a newer completion is announced again',
+  pillText(render(new Map([finished('s2')]), listNewer)), '1 session finished')
+
+// Case 16: the remembered list is bounded; the oldest dismissals fall off.
+storage.removeItem('dsh-approval-radar:dismissed')
+const many = new Map()
+const manyRows = { ids: [], byId: {}, phase: 'ready', projectionsBySession: {} }
+for (let i = 0; i < 501; i += 1) {
+  const id = `m${i}`
+  many.set(id, { running: false, pendingInteraction: undefined, completionUnread: true })
+  manyRows.byId[id] = { id, title: id, displayTitle: id, cwd: '/x', retainedBy: {}, updatedAt: i + 1 }
+}
+const rt16 = mount(many, manyRows)
+click(findByClass(rt16.tree, 'approval-radar-dismiss')[0])
+const stored16 = JSON.parse(storage.getItem('dsh-approval-radar:dismissed'))
+check('case16 remembered dismissals are capped', stored16.length, 500)
+check('case16 oldest dismissal is dropped', stored16[0][0], 'm1')
+storage.removeItem('dsh-approval-radar:dismissed')
+
+// Case 17: the scope is in the accessible name, not only the hover tooltip.
+const tree17 = render(new Map([finished('s2')]), listNoMain)
+const button17 = findByClass(tree17, 'approval-radar-dismiss')[0]
+check('case17 accessible name states the scope',
+  button17.props['aria-label'].includes('the sidebar keeps its finished dots'), true)
 
 if (failures.length > 0) {
   console.error(`\n${failures.length} failure(s):\n${failures.join('\n')}`)
