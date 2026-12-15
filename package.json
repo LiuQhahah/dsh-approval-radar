@@ -1,6 +1,6 @@
 {
   "name": "dsh-approval-radar",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "One-click jump to the DeepSeek Harness session that is waiting for your approval.",
   "license": "MIT",
   "author": "Qiang Liu <liuqiang9596@gmail.com>",
