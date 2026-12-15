@@ -42,6 +42,10 @@ window.__ModuleLoader__.load({
     const STYLE_ID = 'dsh-approval-radar-style'
     /** Shortcut command id claimed by this plugin. */
     const SHORTCUT_ID = 'approvalRadar.next'
+    /** Where dismissed finished-Session ids live. */
+    const DISMISS_KEY = 'dsh-approval-radar:dismissed'
+    /** Upper bound on remembered dismissals, oldest dropped first. */
+    const DISMISS_LIMIT = 500
 
     /**
      * Row kinds this plugin surfaces, in the order the panel lists them. A
@@ -71,6 +75,8 @@ window.__ModuleLoader__.load({
       pillTitleDone: 'Sessions that finished while you were away — click to list them',
       panelTitle: 'Waiting for you',
       panelFinished: 'Finished',
+      dismissAll: 'Dismiss all',
+      dismissHint: 'Hide these from the radar. The sidebar keeps its finished dot.',
       kindApproval: 'approval',
       kindPlanReview: 'plan review',
       kindQuestion: 'question',
@@ -89,6 +95,8 @@ window.__ModuleLoader__.load({
       pillTitleDone: '你不在时完成的会话 —— 点击列出',
       panelTitle: '等待你处理',
       panelFinished: '已完成',
+      dismissAll: '全部忽略',
+      dismissHint: '从雷达里隐藏；侧栏的完成标记不受影响',
       kindApproval: '待审批',
       kindPlanReview: '待确认计划',
       kindQuestion: '待回答',
@@ -203,11 +211,35 @@ window.__ModuleLoader__.load({
   pointer-events: auto;
 }
 .approval-radar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   padding: 4px 8px 8px;
   color: var(--dsw-alias-label-tertiary, #8a8a8a);
   font-size: 11px;
   text-transform: uppercase;
   letter-spacing: 0.04em;
+}
+.approval-radar-dismiss {
+  flex: none;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--dsw-alias-label-tertiary, #8a8a8a);
+  cursor: pointer;
+  font: inherit;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.approval-radar-dismiss:hover {
+  background: var(--dsw-alias-interactive-bg-hover, rgba(0, 0, 0, 0.06));
+  color: var(--dsw-alias-label-primary, #1f1f1f);
+}
+.approval-radar-dismiss:focus-visible {
+  outline: 2px solid var(--dsw-alias-state-warn-primary, #c08a00);
+  outline-offset: 1px;
 }
 .approval-radar-list {
   display: flex;
@@ -518,6 +550,61 @@ window.__ModuleLoader__.load({
     }
 
     /**
+     * Finished Sessions the user has dismissed from the radar.
+     *
+     * Dismissal is a notification concern, not host read state: the Host keeps
+     * `completionUnread` — and the sidebar's finished dot — until the Session
+     * runs again or becomes the main view, neither of which this plugin can
+     * trigger. What it can do is stop announcing what the user already saw.
+     *
+     * A dismissed Session leaves the set as soon as it runs again, so its next
+     * completion is announced afresh instead of being silenced forever.
+     * @returns remembered Session ids; empty when storage is missing or broken.
+     */
+    function loadDismissed() {
+      try {
+        const raw = localStorage.getItem(DISMISS_KEY)
+        const parsed = raw === null ? undefined : JSON.parse(raw)
+        return Array.isArray(parsed)
+          ? new Set(parsed.filter(id => typeof id === 'string'))
+          : new Set()
+      } catch (_error) {
+        // Private mode, disabled storage, or a corrupt value: dismissing simply
+        // does not survive the reload.
+        return new Set()
+      }
+    }
+
+    /** @param ids - dismissed Session ids to persist. */
+    function saveDismissed(ids) {
+      try {
+        localStorage.setItem(DISMISS_KEY, JSON.stringify([...ids]))
+      } catch (_error) {
+        // Nothing to do: the radar keeps working, only persistence is lost.
+      }
+    }
+
+    /**
+     * Drop dismissed ids whose Session is running again.
+     *
+     * Runs as an effect rather than inside the filter so the set stays small and
+     * a Session that starts a new turn is re-armed for its next completion.
+     * @param dismissed - current set.
+     * @param statuses - `sessionStatus` snapshot.
+     * @returns a replacement set, or null when nothing changed.
+     */
+    function pruneDismissed(dismissed, statuses) {
+      if (dismissed.size === 0 || statuses === undefined) return null
+      let next = null
+      for (const sessionId of dismissed) {
+        if (statuses.get(sessionId)?.running !== true) continue
+        next ??= new Set(dismissed)
+        next.delete(sessionId)
+      }
+      return next
+    }
+
+    /**
      * Subscribe to the status table through React's own external-store hook.
      *
      * A missing table yields `undefined` instead of throwing: `collectWaiting`
@@ -595,6 +682,7 @@ window.__ModuleLoader__.load({
       const statuses = useStatusSnapshot(statusStore)
       const list = useSessions(snapshot => snapshot)
       const [expanded, setExpanded] = React.useState(false)
+      const [dismissed, setDismissed] = React.useState(loadDismissed)
       const text = typeof t === 'function' ? t : tr
 
       const waiting = React.useMemo(() => collectWaiting(statuses, list), [statuses, list])
@@ -612,8 +700,29 @@ window.__ModuleLoader__.load({
 
       // Pending and finished are counted apart: the pill says how many
       // decisions are blocking the agent, not how many turns happened.
+      // Dismissal only ever hides the finished group; a pending row is a
+      // decision that still blocks the agent, so it is never hidden.
       const pendingRows = reachable.filter(row => row.kind !== 'done')
-      const doneRows = reachable.filter(row => row.kind === 'done')
+      const doneRows = reachable.filter(row => row.kind === 'done' && !dismissed.has(row.sessionId))
+
+      // Re-arm a Session that started a new turn, and persist what is left.
+      React.useEffect(() => {
+        const next = pruneDismissed(dismissed, statuses)
+        if (next !== null) setDismissed(next)
+      }, [dismissed, statuses])
+      React.useEffect(() => { saveDismissed(dismissed) }, [dismissed])
+
+      /** Hide every finished Session currently listed, and remember it. */
+      const dismissAll = () => {
+        if (doneRows.length === 0) return
+        const next = new Set(dismissed)
+        for (const row of doneRows) next.add(row.sessionId)
+        for (const sessionId of next) {
+          if (next.size <= DISMISS_LIMIT) break
+          next.delete(sessionId)
+        }
+        setDismissed(next)
+      }
 
       // Hand the shortcut resolver the actionable rows this render computed.
       // Finished Sessions are deliberately excluded: the shortcut promises the
@@ -623,9 +732,12 @@ window.__ModuleLoader__.load({
 
       useTitleBadge(pendingRows.length, doneRows.length)
 
+      // `reachable` still holds dismissed rows, so the empty state has to be
+      // judged on what is actually visible.
+      const visibleCount = pendingRows.length + doneRows.length
       React.useEffect(() => {
-        if (reachable.length === 0 && expanded) setExpanded(false)
-      }, [expanded, reachable.length])
+        if (visibleCount === 0 && expanded) setExpanded(false)
+      }, [expanded, visibleCount])
 
       const rootRef = React.useRef(null)
       React.useEffect(() => {
@@ -648,7 +760,7 @@ window.__ModuleLoader__.load({
         }
       }, [expanded])
 
-      if (reachable.length === 0) return null
+      if (visibleCount === 0) return null
 
       /**
        * `⚠2 · ✓1` when both exist, and the plain sentence when only one does.
@@ -723,7 +835,15 @@ window.__ModuleLoader__.load({
             doneRows.length === 0
               ? null
               : h('div', null,
-                h('div', { className: 'approval-radar-head' }, text('panelFinished')),
+                h('div', { className: 'approval-radar-head' },
+                  h('span', null, text('panelFinished')),
+                  h('button', {
+                    type: 'button',
+                    className: 'approval-radar-dismiss',
+                    title: text('dismissHint'),
+                    onClick: dismissAll,
+                  }, text('dismissAll')),
+                ),
                 h('ul', { className: 'approval-radar-list' }, doneRows.map(renderRow)),
               ),
           )

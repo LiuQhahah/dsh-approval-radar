@@ -19,6 +19,16 @@ const slots = []
 const localeRegs = []
 const shortcuts = []
 
+/** Minimal `localStorage` so dismissal persistence is exercised, not skipped. */
+function makeStorage() {
+  const map = new Map()
+  return {
+    getItem: key => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => { map.set(key, String(value)) },
+    removeItem: key => { map.delete(key) },
+  }
+}
+
 function makeElement(tag) {
   return {
     tag,
@@ -56,6 +66,7 @@ const sandbox = {
     observe() {}
     disconnect() {}
   },
+  localStorage: makeStorage(),
   requestAnimationFrame: () => 0,
   setTimeout,
   Date,
@@ -67,7 +78,7 @@ function makeRequire(name) {
   return {
     createElement: (type, props, ...children) => ({ type, props, children }),
     useRef: initial => ({ current: initial }),
-    useState: initial => [initial, () => {}],
+    useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
     useMemo: fn => fn(),
     useEffect: () => {},
     useCallback: fn => fn,
@@ -158,7 +169,7 @@ check('effects registered', effects, [
   'approval-radar: styles',
   'approval-radar: jump shortcut',
 ])
-check('locale dictionaries', localeRegs.map(r => [r.locale, r.keys]), [['zh', 15], ['en', 15]])
+check('locale dictionaries', localeRegs.map(r => [r.locale, r.keys]), [['zh', 17], ['en', 17]])
 
 const registered = slots.filter(s => s.registered !== undefined)
 check('slot registrations', registered.map(s => ({

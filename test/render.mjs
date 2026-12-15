@@ -24,6 +24,8 @@ const dictionary = {
   pillTitleDone: 'Sessions that finished while you were away',
   panelTitle: 'Waiting for you',
   panelFinished: 'Finished',
+  dismissAll: 'Dismiss all',
+  dismissHint: 'Hide these from the radar.',
   kindApproval: 'approval',
   kindPlanReview: 'plan review',
   kindQuestion: 'question',
@@ -40,6 +42,8 @@ const documentStub = {
   activeElement: null,
 }
 
+const storage = makeStorage()
+
 const sandbox = {
   window: { __ModuleLoader__: { load({ factory }) { sandbox.__exports = factory(name => {
     if (name !== 'react') throw new Error(`unexpected require: ${name}`)
@@ -47,16 +51,28 @@ const sandbox = {
   }) } } },
   document: documentStub,
   MutationObserver: class { observe() {} disconnect() {} },
+  localStorage: storage,
   requestAnimationFrame: () => 0,
   setTimeout,
   Date,
   console,
 }
 
+/** Minimal `localStorage`, reset per test file. */
+function makeStorage(seed = {}) {
+  const map = new Map(Object.entries(seed))
+  return {
+    getItem: key => (map.has(key) ? map.get(key) : null),
+    setItem: (key, value) => { map.set(key, String(value)) },
+    removeItem: key => { map.delete(key) },
+    clear: () => { map.clear() },
+  }
+}
+
 const ReactStub = {
   createElement: (type, props, ...children) => ({ type, props: props ?? {}, children: children.flat() }),
   useRef: initial => ({ current: initial }),
-  useState: initial => [typeof initial === 'boolean' ? (globalThis.__expanded ?? initial) : initial, () => {}],
+  useState: initial => [typeof initial === 'function' ? initial() : (typeof initial === 'boolean' ? (globalThis.__expanded ?? initial) : initial), () => {}],
   useMemo: fn => fn(),
   useEffect: () => {},
   useCallback: fn => fn,
@@ -197,7 +213,7 @@ check('case6 keeps the pending pill style',
 
 // Case 7: the panel groups them, pending above finished.
 const tree7 = render(new Map([status('s1', 'approval'), status('s2', 'question'), finished('s3')]), listNoMain)
-const heads = findByClass(tree7, 'approval-radar-head').map(textOf)
+const heads = findByClass(tree7, 'approval-radar-head').map(node => textOf(node.children[0]))
 check('case7 group headings', heads, ['Waiting for you', 'Finished'])
 const rows7 = findByClass(tree7, 'approval-radar-item').map(r => textOf(r))
 check('case7 rows are grouped and ordered', rows7, [
@@ -263,6 +279,31 @@ check('case10 missing status table renders nothing', Component({
   jumpTo,
   t: key => key,
 }), null)
+
+// Case 11: a dismissed finished Session is hidden, and stops counting.
+storage.setItem('dsh-approval-radar:dismissed', JSON.stringify(['s2']))
+check('case11 dismissed finished Session renders nothing',
+  render(new Map([finished('s2')]), listNoMain), null)
+check('case11 the other finished Session still counts',
+  pillText(render(new Map([finished('s2'), finished('s3')]), listNoMain)), '1 session finished')
+storage.removeItem('dsh-approval-radar:dismissed')
+
+// Case 12: dismissal is for notifications, never for decisions. A pending row
+// with a dismissed id still shows, because it still blocks the agent.
+storage.setItem('dsh-approval-radar:dismissed', JSON.stringify(['s2']))
+check('case12 dismissal does not hide a pending row',
+  pillText(render(new Map([status('s2', 'approval')]), listNoMain)), '1 session needs you')
+storage.removeItem('dsh-approval-radar:dismissed')
+
+// Case 13: the finished group offers the action, and its copy says the sidebar
+// is untouched.
+globalThis.__expanded = true
+const tree13 = render(new Map([finished('s2')]), listNoMain)
+const dismiss = findByClass(tree13, 'approval-radar-dismiss')
+check('case13 dismiss button exists', dismiss.length, 1)
+check('case13 dismiss button copy', textOf(dismiss[0]), 'Dismiss all')
+check('case13 dismiss button explains the scope', dismiss[0].props.title, 'Hide these from the radar.')
+check('case13 dismiss button is wired', typeof dismiss[0].props.onClick, 'function')
 
 if (failures.length > 0) {
   console.error(`\n${failures.length} failure(s):\n${failures.join('\n')}`)
